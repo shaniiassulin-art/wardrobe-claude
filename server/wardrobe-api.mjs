@@ -1735,7 +1735,7 @@ async function openAIMultiEditRequest({ key, baseUrl, model, prompt, images, siz
 }
 
 // The written request for a picture of the character in given clothes, posed like a reference
-export function buildCharacterPrompt({ characterCount, productCount, hasReference, notes, originalNotes, revision }) {
+export function buildCharacterPrompt({ characterCount, productCount, productNotes = [], hasReference, notes, originalNotes, revision }) {
   const roles = [];
   let n = revision ? 1 : 0;
   if (revision) roles.push("Image 1: the previous result. Start from it and change only what the corrections ask; keep everything else exactly as it is.");
@@ -1747,6 +1747,10 @@ export function buildCharacterPrompt({ characterCount, productCount, hasReferenc
   // photos she wears the reference outfit as it is
   if (productCount) {
     roles.push(`${range(productCount)}: clothing products, one per photo. Reproduce each one exactly: colour, fabric and texture, print or pattern, cut, fit, length, neckline, sleeves, buttons, seams and every detail.${hasReference ? " Each product replaces only the matching piece of the reference outfit (a pair of shoes replaces only the shoes, a top only the top, and so on); every other piece stays exactly as in the reference." : " Dress her in these products and do not add or swap garments."}`);
+    // Which piece to take from each product photo, when the user said
+    for (let i = 0; i < productCount; i++) {
+      if (productNotes[i]) roles.push(`From Image ${n + 1 + i} use only this piece (ignore anything else in that photo): ${productNotes[i]}`);
+    }
     n += productCount;
   }
   if (hasReference) {
@@ -3480,11 +3484,14 @@ Respond in strict JSON format:
           let session = reviseId ? sessions.find((entry) => entry.id === reviseId) : null;
           if (reviseId && !session) return json(404, { error: "הלוק לא נמצא." });
           if (reviseId && !notes) return json(400, { error: "כתבי מה לתקן." });
+          // Products come as names, or as { name, note } with which piece of the photo to use
+          const productList = (Array.isArray(input.products) ? input.products : []).map((entry) => (typeof entry === "string" ? { name: entry, note: "" } : { name: entry?.name, note: String(entry?.note || "").trim().slice(0, 200) }));
           const inputs = session ? session.inputs : {
             character: valid(input.character).slice(0, 4),
-            products: valid(input.products).slice(0, 8),
+            products: valid(productList.map((entry) => entry.name)).slice(0, 8),
             reference: valid(input.reference ? [input.reference] : []).slice(0, 1),
           };
+          const productNotes = session ? (session.productNotes || {}) : Object.fromEntries(productList.filter((entry) => entry.note && inputs.products.includes(entry.name)).map((entry) => [entry.name, entry.note]));
           if (!inputs.character.length) return json(400, { error: "צריך לפחות תמונה אחת של הדמות." });
           if (!inputs.products.length && !inputs.reference.length) return json(400, { error: "צריך תמונה של בגד או תמונת רפרנס." });
           // A correction starts from the result it corrects (the latest one, or the one chosen)
@@ -3506,6 +3513,7 @@ Respond in strict JSON format:
           const prompt = buildCharacterPrompt({
             characterCount: inputs.character.length,
             productCount: inputs.products.length,
+            productNotes: inputs.products.map((name) => productNotes[name] || ""),
             hasReference: inputs.reference.length > 0,
             notes,
             originalNotes: session?.notes || "",
@@ -3520,7 +3528,7 @@ Respond in strict JSON format:
             session.results = [result, ...session.results].slice(0, 30);
             session.updatedAt = result.createdAt;
           } else {
-            session = { id: randomUUID(), inputs, notes, results: [result], createdAt: result.createdAt, updatedAt: result.createdAt };
+            session = { id: randomUUID(), inputs, productNotes, notes, results: [result], createdAt: result.createdAt, updatedAt: result.createdAt };
           }
           await saveSessions([session, ...sessions.filter((entry) => entry.id !== session.id)]);
           return json(200, view(session));

@@ -84,7 +84,7 @@ export function CharacterStudio({ wardrobeId }) {
         headers: { ...headers, "Content-Type": "application/json" },
         body: JSON.stringify({
           character: photos.character.map((photo) => photo.name),
-          products: photos.products.map((photo) => photo.name),
+          products: photos.products.map((photo) => ({ name: photo.name, note: photo.note || "" })),
           reference: photos.reference[0]?.name || null,
           notes,
           quality,
@@ -148,13 +148,30 @@ export function CharacterStudio({ wardrobeId }) {
         <small>{role === "reference" ? "תמונה אחת" : `עד ${LIMITS[role]} תמונות`}</small>
       </div>
       <p className="studio-section__hint">{hint}</p>
-      <div className="studio-photos">
+      <div className={`studio-photos${role === "products" ? " is-rows" : ""}`}>
         {photos[role].map((photo) => (
-          <div key={photo.name} className="studio-photo">
+          <div key={photo.name} className={role === "products" ? "studio-product" : "studio-photo"}>
+            {role === "products" ? (
+              <>
+                <div className="studio-photo">
+                  <button type="button" className="studio-photo__img" onClick={() => setZoom({ src: photo.url, alt: photo.note || title })} aria-label={`הגדלת ${title}`}>
+                    <img src={photo.url} alt="" loading="lazy" decoding="async" />
+                  </button>
+                  <button type="button" className="studio-photo__remove" onClick={() => removePhoto(role, photo.name)} aria-label="הסרת התמונה" disabled={busy}><X size={12} weight="bold" /></button>
+                </div>
+                <label className="studio-product__note">
+                  <span>איזה פריט מהתמונה?</span>
+                  <input className="lb-input" value={photo.note || ""} disabled={busy} maxLength={200} onChange={(event) => setPhotos((current) => ({ ...current, products: current.products.map((entry) => (entry.name === photo.name ? { ...entry, note: event.target.value } : entry)) }))} placeholder="למשל: רק הנעליים, החולצה הלבנה, המעיל בלי החגורה" />
+                </label>
+              </>
+            ) : (
+              <>
             <button type="button" className="studio-photo__img" onClick={() => setZoom({ src: photo.url, alt: title })} aria-label={`הגדלת ${title}`}>
               <img src={photo.url} alt="" loading="lazy" decoding="async" />
             </button>
             <button type="button" className="studio-photo__remove" onClick={() => removePhoto(role, photo.name)} aria-label="הסרת התמונה" disabled={busy}><X size={12} weight="bold" /></button>
+              </>
+            )}
           </div>
         ))}
         {(role === "reference" || photos[role].length < LIMITS[role]) && (
@@ -249,7 +266,7 @@ export function CharacterStudio({ wardrobeId }) {
           <div className="studio-history__grid">
             {sessions.map((session) => (
               <div key={session.id} className={`studio-history__item${session.id === openId ? " is-on" : ""}`}>
-                <button type="button" className="studio-history__img" onClick={() => { setOpenId(session.id); setShownResult(null); setPhotos((current) => ({ ...current, products: session.inputs.products, reference: session.inputs.reference, character: session.inputs.character })); setNotes(session.notes || ""); requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })); }} aria-label="פתיחת הלוק">
+                <button type="button" className="studio-history__img" onClick={() => { setOpenId(session.id); setShownResult(null); setPhotos((current) => ({ ...current, products: session.inputs.products.map((photo) => ({ ...photo, note: session.productNotes?.[photo.name] || "" })), reference: session.inputs.reference, character: session.inputs.character })); setNotes(session.notes || ""); requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })); }} aria-label="פתיחת הלוק">
                   <img src={session.results[0]?.url} alt="" loading="lazy" decoding="async" />
                   {session.results.length > 1 && <small>{session.results.length} גרסאות</small>}
                 </button>
