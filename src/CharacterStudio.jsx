@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowClockwise, ImageSquare, MagicWand, Plus, Trash, X } from "@phosphor-icons/react";
+import { ArrowClockwise, DownloadSimple, ImageSquare, MagicWand, Plus, Trash, X } from "@phosphor-icons/react";
 import { ImageLightbox } from "./ImageLightbox.jsx";
 import { fileToUploadDataUrl, isImageFile } from "./image-files.js";
 import { characterLookPrice } from "./prices.js";
@@ -121,6 +121,32 @@ export function CharacterStudio({ wardrobeId }) {
       setError(err.message);
     } finally {
       setBusy(false);
+    }
+  };
+
+  // Save the picture: on a phone the share sheet offers "Save Image" (to the
+  // photo gallery); elsewhere it downloads as a file
+  const [saving, setSaving] = useState(false);
+  const saveImage = async (entry) => {
+    setSaving(true);
+    try {
+      const blob = await (await fetch(entry.url)).blob();
+      const file = new File([blob], `look-${entry.createdAt.slice(0, 10)}.png`, { type: blob.type || "image/png" });
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file] }).catch((err) => { if (err?.name !== "AbortError") throw err; });
+      } else {
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = file.name;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+      }
+    } catch {
+      setError("לא ניתן לשמור את התמונה כרגע");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -251,6 +277,9 @@ export function CharacterStudio({ wardrobeId }) {
           </div>
           <button type="button" className="studio-result__img" onClick={() => setZoom({ images: open.results.map((entry) => ({ src: entry.url, alt: entry.note || "התוצאה" })), start: open.results.indexOf(result) })} aria-label="הגדלת התמונה">
             <img src={result.url} alt="הדמות בלוק" />
+          </button>
+          <button type="button" className="wardrobe-filters__toggle studio-save" onClick={() => saveImage(result)} disabled={saving}>
+            <DownloadSimple size={15} aria-hidden="true" /> {saving ? "שומר..." : "שמירה לגלריה"}
           </button>
           {result.note && <p className="studio-result__note">תיקון: {result.note}</p>}
           {open.results.length > 1 && (
