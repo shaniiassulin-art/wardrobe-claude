@@ -1735,6 +1735,14 @@ async function openAIMultiEditRequest({ key, baseUrl, model, prompt, images, siz
 }
 
 // The written request for a picture of the character in given clothes, posed like a reference
+// The middle 4:5 part of a picture (the character looks are always 4:5)
+async function cropTo4x5(bytes) {
+  const { width, height } = await sharp(bytes).metadata();
+  const target = Math.round(width * 5 / 4);
+  if (!width || !height || height <= target) return bytes;
+  return sharp(bytes).extract({ left: 0, top: Math.round((height - target) / 2), width, height: target }).png().toBuffer();
+}
+
 // `keepReferenceOutfit`: the pieces of the reference outfit that no product replaces
 // stay (true), or she wears only the products (false). Without products she
 // always wears the reference outfit.
@@ -1767,6 +1775,7 @@ export function buildCharacterPrompt({ characterCount, productCount, productNote
     `Do not add any item that is not ${keep ? "in the reference outfit or " : ""}in the product photos${notes || originalNotes ? " or asked for in the notes" : ""}: no extra jewellery, bags, hats, belts, scarves or layers.${hasReference && !keep ? " Where nothing is given (for example shoes), keep it simple and plain." : ""}`,
     hasReference ? "" : "The background is simple and neutral.",
     "The result must look like a real photograph: natural skin, realistic fabric folds and fit on her body, correct hands, no text or watermarks.",
+    "Framing: the photo will be cropped to a 4:5 portrait from its middle, removing about 8% at the top and 8% at the bottom. Keep her and everything important (head, hair, and the feet when the reference shows the full body) inside that middle area; put only background in the top and bottom strips.",
     revision && originalNotes ? `The user's original notes for this photo (still apply): ${originalNotes}` : "",
     notes ? `${revision ? "Corrections" : "Notes"} from the user (follow them closely${revision ? "; they take priority over the reference photo and the original notes" : ""}): ${notes}` : "",
   ].filter(Boolean).join("\n");
@@ -3508,13 +3517,9 @@ Respond in strict JSON format:
             ...await Promise.all(inputs.products.map(read)),
             ...await Promise.all(inputs.reference.map(read)),
           ];
-          // The picture's shape follows the reference photo (or the first photo of her)
-          let size = previous?.size;
-          if (!size) {
-            const meta = await sharp(images[images.length - 1].data).rotate().metadata().catch(() => ({}));
-            const ratio = (meta.width || 2) / (meta.height || 3);
-            size = ratio > 1.15 ? "1536x1024" : ratio < 0.87 ? "1024x1536" : "1024x1024";
-          }
+          // Every picture is 4:5 portrait: made at 2:3 (the nearest size the model
+          // makes) with the subject kept inside the middle 4:5 area, then cropped
+          const size = "1024x1536";
           const prompt = buildCharacterPrompt({
             characterCount: inputs.character.length,
             productCount: inputs.products.length,
@@ -3542,8 +3547,8 @@ Respond in strict JSON format:
           }
           await recordSpend(previous ? "תיקון לוק לדמות" : "לוק לדמות", estimateImageUsd({ quality, size }) + IMAGE_INPUT_USD * (images.length - 1), wId);
           const name = `${randomUUID()}.png`;
-          await store.setBytes(studioKey(name), bytes);
-          const result = { id: randomUUID(), image: name, size, quality, model: usedModel, note: notes, createdAt: new Date().toISOString() };
+          await store.setBytes(studioKey(name), await cropTo4x5(bytes));
+          const result = { id: randomUUID(), image: name, size, ratio: "4:5", quality, model: usedModel, note: notes, createdAt: new Date().toISOString() };
           if (session) {
             session.results = [result, ...session.results].slice(0, 30);
             session.updatedAt = result.createdAt;
