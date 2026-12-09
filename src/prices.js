@@ -29,3 +29,9 @@ export function autoLooksPrice(count = 1) {
   const each = 30;
   return count > 1 ? `כ-${each * count} אג׳ (כ-${each} ללוק)` : `כ-${each} אג׳`;
 }
+
+// A look for the character (portrait, gpt-image-2): the picture plus every photo sent
+export function characterLookPrice(quality = "medium", photoCount = 3) {
+  const usd = (quality === "high" ? 0.165 : 0.041) + 0.006 * Math.max(1, photoCount);
+  return `כ-${Math.round(usd * 360)} אג׳`;
+}

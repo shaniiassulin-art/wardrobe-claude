@@ -1710,6 +1710,55 @@ async function openAIEditRequest({ key, baseUrl, model, prompt, images, size, ba
   return Buffer.from(encoded, "base64");
 }
 
+// An edit with several separate input photos, in order (gpt-image-2 takes up to 16),
+// so the prompt can refer to each one as "Image 1", "Image 2" and so on
+async function openAIMultiEditRequest({ key, baseUrl, model, prompt, images, size, quality }) {
+  const form = new FormData();
+  form.set("model", (!model || model.includes("dall-e") || model.includes("mini")) ? "gpt-image-2" : model);
+  for (const [index, image] of images.entries()) {
+    const bytes = await sharp(image.data, { failOnError: false }).rotate()
+      .resize(1280, 1280, { fit: "inside", withoutEnlargement: true }).toColorspace("srgb").png().toBuffer();
+    form.append("image[]", new Blob([bytes], { type: "image/png" }), `image-${index + 1}.png`);
+  }
+  form.set("prompt", prompt);
+  form.set("size", size || "1024x1536");
+  form.set("quality", quality || "medium");
+  form.set("output_format", "png");
+  const response = await fetch(`${baseUrl}/images/edits`, {
+    method: "POST", headers: { Authorization: `Bearer ${checkApiKey(key, "OpenAI")}` }, body: form,
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw openAIError(response.status, result, `OpenAI image request failed (${response.status})`);
+  const encoded = result.data?.[0]?.b64_json;
+  if (!encoded) throw new Error("OpenAI response did not contain image data");
+  return Buffer.from(encoded, "base64");
+}
+
+// The written request for a picture of the character in given clothes, posed like a reference
+export function buildCharacterPrompt({ characterCount, productCount, hasReference, notes, originalNotes, revision }) {
+  const roles = [];
+  let n = revision ? 1 : 0;
+  if (revision) roles.push("Image 1: the previous result. Start from it and change only what the corrections ask; keep everything else exactly as it is.");
+  const range = (count) => (count === 1 ? `Image ${n + 1}` : `Images ${n + 1}-${n + count}`);
+  roles.push(`${range(characterCount)}: the character, one woman. Keep her face, facial features, skin tone, body shape and proportions exactly, so she is clearly the same person.`);
+  n += characterCount;
+  if (productCount) {
+    roles.push(`${range(productCount)}: the clothing products to dress her in, one product per photo. Reproduce each one exactly: colour, fabric and texture, print or pattern, cut, fit, length, neckline, sleeves, buttons, seams and every detail. Do not add or swap garments.`);
+    n += productCount;
+  }
+  if (hasReference) {
+    roles.push(`Image ${n + 1}: the reference. Take from it only the camera angle, framing, pose and body position, the hairstyle, the setting and background, the lighting and the overall mood of the photo. Do not copy the reference person's face, body or clothes.`);
+  }
+  return [
+    revision ? "Edit the previous result into a corrected version of the same photorealistic fashion photo." : "Create one photorealistic fashion photo of the character wearing the products.",
+    ...roles,
+    "Anything not given (other garments, shoes, accessories, background) follows the reference photo when there is one, and otherwise stays simple and neutral.",
+    "The result must look like a real photograph: natural skin, realistic fabric folds and fit on her body, correct hands, no text or watermarks.",
+    revision && originalNotes ? `The user's original notes for this photo (still apply): ${originalNotes}` : "",
+    notes ? `${revision ? "Corrections" : "Notes"} from the user (follow them closely${revision ? "; they take priority over the reference photo and the original notes" : ""}): ${notes}` : "",
+  ].filter(Boolean).join("\n");
+}
+
 async function openAIAnalyzeRequest({ key, baseUrl, model, image, mime }) {
   const validVisionModel = (!model || model.includes("5.4") || !model.includes("gpt-4")) ? "gpt-4o-mini" : model;
   const response = await fetch(`${baseUrl}/responses`, {
@@ -1798,6 +1847,8 @@ const LONG_ROUTES = [
   { method: "POST", pattern: /^\/api\/import\/inspiration$/ },
   { method: "POST", pattern: /^\/api\/import\/wishlist\/[a-f0-9-]{36}\/generate$/i },
   { method: "POST", pattern: /^\/api\/import\/wishlist\/analyze$/ },
+  { method: "POST", pattern: /^\/api\/import\/studio\/generate$/ },
+  { method: "POST", pattern: /^\/api\/import\/studio\/[a-f0-9-]{36}\/revise$/i },
   { method: "POST", pattern: /^\/api\/import\/wardrobe\/import-[a-f0-9-]{36}\/modeled$/i },
   { method: "POST", pattern: /^\/api\/import\/wardrobe\/import-[a-f0-9-]{36}\/regenerate$/i },
   { method: "POST", pattern: /^\/api\/import\/wardrobe\/import-[a-f0-9-]{36}\/open-version$/i },
@@ -3379,6 +3430,111 @@ Respond in strict JSON format:
       // Wishlist: photos (inspiration photos, screenshots) with the pieces she wants from
       // each, each piece with an exact color and description. Saving is free and keeps
       // only the photo; a clean AI catalog photo of a piece is made on request.
+      // Looks for the character: photos of her, product photos and a reference
+      // photo for the pose go to the image model together. Photos are uploaded one
+      // by one first (small requests), then a generation refers to them.
+      if (url.pathname.startsWith("/api/import/studio")) {
+        const wId = resolveWardrobeId(request, url);
+        const dir = getWardrobeKeys(wId).dir;
+        const studioKey = (name) => `${dir ? `${dir}/` : ""}studio/${name}`;
+        const imageUrl = (name) => `/api/import/studio/images/${name}?wardrobeId=${encodeURIComponent(wId)}`;
+        const loadSessions = async () => ((await store.getJSON(studioKey("sessions.json")).catch(() => null))?.sessions) || [];
+        const saveSessions = (sessions) => store.setJSON(studioKey("sessions.json"), { version: 1, sessions: sessions.slice(0, 200) });
+        const view = (session) => ({
+          ...session,
+          inputs: Object.fromEntries(Object.entries(session.inputs).map(([role, names]) => [role, names.map((name) => ({ name, url: imageUrl(name) }))])),
+          results: session.results.map((entry) => ({ ...entry, url: imageUrl(entry.image) })),
+        });
+        const imageMatch = url.pathname.match(/^\/api\/import\/studio\/images\/([a-f0-9-]{36}\.(?:jpg|png))$/i);
+        if (imageMatch && (request.method === "GET" || request.method === "HEAD")) {
+          const bytes = await store.getBytes(studioKey(imageMatch[1])).catch(() => null);
+          if (!bytes) return json(404, { error: "Not found" });
+          return imageResponse(bytes, { contentType: imageMatch[1].endsWith(".png") ? "image/png" : "image/jpeg", head: request.method === "HEAD" });
+        }
+        if (url.pathname === "/api/import/studio/upload" && request.method === "POST") {
+          const input = await body(request, 12 * 1024 * 1024);
+          const photo = await sharp(decodeImage(input).data, { failOnError: false }).rotate().flatten({ background: "#ffffff" })
+            .resize(1600, 1600, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 90 }).toBuffer();
+          const name = `${randomUUID()}.jpg`;
+          await store.setBytes(studioKey(name), photo);
+          return json(200, { name, url: imageUrl(name) });
+        }
+        if (url.pathname === "/api/import/studio" && request.method === "GET") {
+          return json(200, { sessions: (await loadSessions()).map(view) });
+        }
+        const generateMatch = url.pathname === "/api/import/studio/generate" ? [] : url.pathname.match(/^\/api\/import\/studio\/([a-f0-9-]{36})\/revise$/i);
+        if (generateMatch && request.method === "POST") {
+          const key = setting("OPENAI_API_KEY");
+          if (!key) return json(400, { error: "צריך מפתח של OpenAI כדי ליצור תמונה." });
+          const input = await body(request);
+          const quality = ["low", "medium", "high"].includes(input.quality) ? input.quality : "medium";
+          const notes = String(input.notes || "").trim().slice(0, 1500);
+          const sessions = await loadSessions();
+          const reviseId = generateMatch[1];
+          const valid = (names) => (Array.isArray(names) ? names : []).filter((name) => /^[a-f0-9-]{36}\.jpg$/i.test(name));
+          let session = reviseId ? sessions.find((entry) => entry.id === reviseId) : null;
+          if (reviseId && !session) return json(404, { error: "הלוק לא נמצא." });
+          if (reviseId && !notes) return json(400, { error: "כתבי מה לתקן." });
+          const inputs = session ? session.inputs : {
+            character: valid(input.character).slice(0, 4),
+            products: valid(input.products).slice(0, 8),
+            reference: valid(input.reference ? [input.reference] : []).slice(0, 1),
+          };
+          if (!inputs.character.length) return json(400, { error: "צריך לפחות תמונה אחת של הדמות." });
+          if (!inputs.products.length) return json(400, { error: "צריך לפחות תמונה אחת של מוצר." });
+          // A correction starts from the result it corrects (the latest one, or the one chosen)
+          const previous = session ? (session.results.find((entry) => entry.id === input.fromResultId) || session.results[0]) : null;
+          const read = async (name) => ({ data: await requireBytes(studioKey(name), "תמונה חסרה") });
+          const images = [
+            ...(previous ? [await read(previous.image)] : []),
+            ...await Promise.all(inputs.character.map(read)),
+            ...await Promise.all(inputs.products.map(read)),
+            ...await Promise.all(inputs.reference.map(read)),
+          ];
+          // The picture's shape follows the reference photo (or the first photo of her)
+          let size = previous?.size;
+          if (!size) {
+            const meta = await sharp(images[images.length - 1].data).rotate().metadata().catch(() => ({}));
+            const ratio = (meta.width || 2) / (meta.height || 3);
+            size = ratio > 1.15 ? "1536x1024" : ratio < 0.87 ? "1024x1536" : "1024x1024";
+          }
+          const prompt = buildCharacterPrompt({
+            characterCount: inputs.character.length,
+            productCount: inputs.products.length,
+            hasReference: inputs.reference.length > 0,
+            notes,
+            originalNotes: session?.notes || "",
+            revision: Boolean(previous),
+          });
+          const bytes = await openAIMultiEditRequest({ key, baseUrl: apiBaseUrl(), model: setting("OPENAI_IMAGE_MODEL", "gpt-image-2"), prompt, images, size, quality });
+          await recordSpend(previous ? "תיקון לוק לדמות" : "לוק לדמות", estimateImageUsd({ quality, size }) + IMAGE_INPUT_USD * (images.length - 1), wId);
+          const name = `${randomUUID()}.png`;
+          await store.setBytes(studioKey(name), bytes);
+          const result = { id: randomUUID(), image: name, size, quality, note: notes, createdAt: new Date().toISOString() };
+          if (session) {
+            session.results = [result, ...session.results].slice(0, 30);
+            session.updatedAt = result.createdAt;
+          } else {
+            session = { id: randomUUID(), inputs, notes, results: [result], createdAt: result.createdAt, updatedAt: result.createdAt };
+          }
+          await saveSessions([session, ...sessions.filter((entry) => entry.id !== session.id)]);
+          return json(200, view(session));
+        }
+        const sessionMatch = url.pathname.match(/^\/api\/import\/studio\/([a-f0-9-]{36})$/i);
+        if (sessionMatch && request.method === "DELETE") {
+          const sessions = await loadSessions();
+          const gone = sessions.find((entry) => entry.id === sessionMatch[1]);
+          const rest = sessions.filter((entry) => entry.id !== sessionMatch[1]);
+          await saveSessions(rest);
+          // Photos still used by another look stay
+          const used = new Set(rest.flatMap((entry) => Object.values(entry.inputs).flat()));
+          for (const name of gone ? [...Object.values(gone.inputs).flat(), ...gone.results.map((entry) => entry.image)] : []) {
+            if (!used.has(name)) await store.delete(studioKey(name)).catch(() => {});
+          }
+          return json(200, { deleted: true });
+        }
+      }
+
       // Colours she wants (from a colour combination), kept in their own file
       if (url.pathname === "/api/import/wish-colors" || url.pathname.startsWith("/api/import/wish-colors/")) {
         const wId = resolveWardrobeId(request, url);

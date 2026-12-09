@@ -1,0 +1,262 @@
+import { useEffect, useRef, useState } from "react";
+import { ArrowClockwise, ImageSquare, MagicWand, Plus, Trash, X } from "@phosphor-icons/react";
+import { ImageLightbox } from "./ImageLightbox.jsx";
+import { fileToUploadDataUrl, isImageFile } from "./image-files.js";
+import { characterLookPrice } from "./prices.js";
+
+const LIMITS = { character: 4, products: 8, reference: 1 };
+const CHARACTER_KEY = "studio-character";
+const readCharacter = () => {
+  try {
+    const value = JSON.parse(localStorage.getItem(CHARACTER_KEY) || "[]");
+    return Array.isArray(value) ? value.filter((photo) => photo?.name && photo?.url) : [];
+  } catch { return []; }
+};
+
+// A look for the character: photos of her, photos of the clothing products and a
+// reference photo for the angle, pose and hair go to the image model together.
+// The result can then be corrected with notes, as many times as needed.
+export function CharacterStudio({ wardrobeId }) {
+  const headers = { "x-wardrobe-id": wardrobeId };
+  // Photos of her are kept for next time
+  const [photos, setPhotos] = useState(() => ({ character: readCharacter(), products: [], reference: [] }));
+  const [uploading, setUploading] = useState(0);
+  const [notes, setNotes] = useState("");
+  const [quality, setQuality] = useState("medium");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [sessions, setSessions] = useState([]);
+  const [openId, setOpenId] = useState(null);
+  const [shownResult, setShownResult] = useState(null);
+  const [fix, setFix] = useState("");
+  const [zoom, setZoom] = useState(null);
+  const resultRef = useRef(null);
+  const open = sessions.find((session) => session.id === openId) || null;
+  const result = open ? (open.results.find((entry) => entry.id === shownResult) || open.results[0]) : null;
+
+  useEffect(() => {
+    try { localStorage.setItem(CHARACTER_KEY, JSON.stringify(photos.character)); } catch { /* not kept */ }
+  }, [photos.character]);
+
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/import/studio", { headers })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => { if (alive && Array.isArray(data?.sessions)) setSessions(data.sessions); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [wardrobeId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const addPhotos = async (role, fileList) => {
+    const files = [...(fileList || [])].filter(isImageFile).slice(0, LIMITS[role] - (role === "reference" ? 0 : photos[role].length));
+    if (!files.length) return;
+    setError("");
+    setUploading((value) => value + files.length);
+    for (const file of files) {
+      try {
+        const imageDataUrl = await fileToUploadDataUrl(file, 1600, 0.88);
+        const res = await fetch("/api/import/studio/upload", { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ imageDataUrl }) });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "לא ניתן להעלות את התמונה");
+        setPhotos((current) => ({ ...current, [role]: role === "reference" ? [data] : [...current[role], data].slice(0, LIMITS[role]) }));
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setUploading((value) => value - 1);
+      }
+    }
+  };
+  const removePhoto = (role, name) => setPhotos((current) => ({ ...current, [role]: current[role].filter((photo) => photo.name !== name) }));
+
+  const remember = (session) => {
+    setSessions((current) => [session, ...current.filter((entry) => entry.id !== session.id)]);
+    setOpenId(session.id);
+    setShownResult(session.results[0]?.id || null);
+    requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  };
+
+  const generate = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/api/import/studio/generate", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          character: photos.character.map((photo) => photo.name),
+          products: photos.products.map((photo) => photo.name),
+          reference: photos.reference[0]?.name || null,
+          notes,
+          quality,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "לא ניתן ליצור את התמונה כרגע");
+      remember(data);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revise = async () => {
+    if (!open || !fix.trim()) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/import/studio/${open.id}/revise`, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ notes: fix, quality, fromResultId: result?.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "לא ניתן לתקן את התמונה כרגע");
+      setFix("");
+      remember(data);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (session) => {
+    if (!window.confirm("למחוק את הלוק הזה ואת כל הגרסאות שלו?")) return;
+    setSessions((current) => current.filter((entry) => entry.id !== session.id));
+    if (openId === session.id) setOpenId(null);
+    await fetch(`/api/import/studio/${session.id}`, { method: "DELETE", headers }).catch(() => {});
+  };
+
+  // Start a new look: same photos of her, new clothes and reference
+  const startNew = () => {
+    setOpenId(null);
+    setPhotos((current) => ({ ...current, products: [], reference: [] }));
+    setNotes("");
+    setFix("");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const imageCount = photos.character.length + photos.products.length + photos.reference.length;
+  const ready = photos.character.length > 0 && photos.products.length > 0 && !uploading;
+
+  const picker = (role, title, hint) => (
+    <section className="studio-section" aria-label={title}>
+      <div className="studio-section__head">
+        <h3>{title}</h3>
+        <small>{role === "reference" ? "תמונה אחת" : `עד ${LIMITS[role]} תמונות`}</small>
+      </div>
+      <p className="studio-section__hint">{hint}</p>
+      <div className="studio-photos">
+        {photos[role].map((photo) => (
+          <div key={photo.name} className="studio-photo">
+            <button type="button" className="studio-photo__img" onClick={() => setZoom({ src: photo.url, alt: title })} aria-label={`הגדלת ${title}`}>
+              <img src={photo.url} alt="" loading="lazy" decoding="async" />
+            </button>
+            <button type="button" className="studio-photo__remove" onClick={() => removePhoto(role, photo.name)} aria-label="הסרת התמונה" disabled={busy}><X size={12} weight="bold" /></button>
+          </div>
+        ))}
+        {(role === "reference" || photos[role].length < LIMITS[role]) && (
+          <label className={`studio-photo studio-photo--add${busy ? " is-disabled" : ""}`}>
+            <input type="file" accept="image/*" multiple={role !== "reference"} hidden disabled={busy} onChange={(event) => { addPhotos(role, event.target.files); event.target.value = ""; }} />
+            {role === "reference" && photos.reference.length ? <ArrowClockwise size={20} aria-hidden="true" /> : <Plus size={20} aria-hidden="true" />}
+            <span>{role === "reference" && photos.reference.length ? "החלפה" : "הוספה"}</span>
+          </label>
+        )}
+      </div>
+    </section>
+  );
+
+  return (
+    <section className="studio" aria-label="לוק לדמות">
+      <div className="studio__intro">
+        <h2>לוק לדמות</h2>
+        <p>תמונות של הדמות, תמונות של הבגדים ותמונת רפרנס לזווית, לפוזה ולשיער. ה-AI ירכיב מהן תמונה אחת של הדמות בבגדים.</p>
+      </div>
+
+      <div className="studio-form">
+        {picker("character", "הדמות", "תמונות ברורות של הפנים והגוף. כמה זוויות עוזרות לשמור על הדמיון.")}
+        {picker("products", "הבגדים", "תמונה לכל מוצר, רצוי על רקע נקי.")}
+        {picker("reference", "תמונת רפרנס", "הזווית, הפוזה, השיער והאווירה שאת רוצה. אופציונלי.")}
+
+        <label className="studio-notes">
+          <span>הערות <small>אופציונלי</small></span>
+          <textarea className="lb-input" rows={3} value={notes} disabled={busy} onChange={(event) => setNotes(event.target.value)} placeholder="למשל: החולצה בתוך המכנסיים, שרוולים מקופלים, שיער אסוף, תאורת יום" />
+        </label>
+
+        <div className="studio-quality">
+          <span>איכות</span>
+          <div className="styling-choice__options" role="radiogroup" aria-label="איכות התמונה">
+            {[["medium", "בינונית"], ["high", "גבוהה"]].map(([value, label]) => (
+              <button key={value} type="button" role="radio" aria-checked={quality === value} className={quality === value ? "is-on" : ""} onClick={() => setQuality(value)} disabled={busy}>
+                {label} <small>{characterLookPrice(value, imageCount || 3)}</small>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {error && <p className="lb-error" role="alert">{error}</p>}
+        <button type="button" className="studio-go" disabled={!ready || busy} onClick={generate}>
+          {busy && !open ? <ArrowClockwise size={16} className="spin" aria-hidden="true" /> : <MagicWand size={16} aria-hidden="true" />}
+          {uploading ? "מעלה תמונות..." : busy && !open ? "יוצר תמונה, זה לוקח כדקה-שתיים..." : "יצירת התמונה"}
+        </button>
+        {!ready && !uploading && <p className="studio-missing">{!photos.character.length ? "חסרה תמונה של הדמות" : "חסרה תמונה של בגד"}</p>}
+      </div>
+
+      {open && result && (
+        <section className="studio-result" ref={resultRef} aria-label="התוצאה">
+          <div className="studio-section__head">
+            <h3>התוצאה</h3>
+            <button type="button" className="wardrobe-filters__toggle" onClick={startNew} disabled={busy}><Plus size={14} aria-hidden="true" /> לוק חדש</button>
+          </div>
+          <button type="button" className="studio-result__img" onClick={() => setZoom({ images: open.results.map((entry) => ({ src: entry.url, alt: entry.note || "התוצאה" })), start: open.results.indexOf(result) })} aria-label="הגדלת התמונה">
+            <img src={result.url} alt="הדמות בלוק" />
+          </button>
+          {result.note && <p className="studio-result__note">תיקון: {result.note}</p>}
+          {open.results.length > 1 && (
+            <div className="studio-versions" role="group" aria-label="גרסאות">
+              {open.results.map((entry, index) => (
+                <button key={entry.id} type="button" className={`studio-version${entry.id === result.id ? " is-on" : ""}`} onClick={() => setShownResult(entry.id)} aria-label={`גרסה ${open.results.length - index}`}>
+                  <img src={entry.url} alt="" loading="lazy" decoding="async" />
+                  <small>{open.results.length - index}</small>
+                </button>
+              ))}
+            </div>
+          )}
+          <label className="studio-notes">
+            <span>הערות לתיקון</span>
+            <textarea className="lb-input" rows={3} value={fix} disabled={busy} onChange={(event) => setFix(event.target.value)} placeholder="מה לשנות? למשל: המכנסיים ארוכים יותר, הפנים יותר דומים לתמונות שלי, בלי תיק" />
+          </label>
+          <button type="button" className="studio-go" disabled={!fix.trim() || busy} onClick={revise}>
+            {busy ? <ArrowClockwise size={16} className="spin" aria-hidden="true" /> : <MagicWand size={16} aria-hidden="true" />}
+            {busy ? "מתקן, זה לוקח כדקה-שתיים..." : `תיקון · ${characterLookPrice(quality, imageCount + 1)}`}
+          </button>
+          <p className="studio-missing">התיקון מתחיל מהגרסה שמוצגת עכשיו.</p>
+        </section>
+      )}
+
+      {sessions.length > 0 && (
+        <section className="studio-history" aria-label="לוקים קודמים">
+          <h3>לוקים קודמים</h3>
+          <div className="studio-history__grid">
+            {sessions.map((session) => (
+              <div key={session.id} className={`studio-history__item${session.id === openId ? " is-on" : ""}`}>
+                <button type="button" className="studio-history__img" onClick={() => { setOpenId(session.id); setShownResult(null); setPhotos((current) => ({ ...current, products: session.inputs.products, reference: session.inputs.reference, character: session.inputs.character })); setNotes(session.notes || ""); requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })); }} aria-label="פתיחת הלוק">
+                  <img src={session.results[0]?.url} alt="" loading="lazy" decoding="async" />
+                  {session.results.length > 1 && <small>{session.results.length} גרסאות</small>}
+                </button>
+                <button type="button" className="studio-history__delete" onClick={() => remove(session)} aria-label="מחיקת הלוק" disabled={busy}><Trash size={13} /></button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {!sessions.length && !open && (
+        <p className="studio-empty"><ImageSquare size={16} aria-hidden="true" /> הלוקים שתיצרי יישמרו כאן.</p>
+      )}
+
+      {zoom && <ImageLightbox src={zoom.src} alt={zoom.alt} images={zoom.images} startIndex={zoom.start || 0} onClose={() => setZoom(null)} />}
+    </section>
+  );
+}
