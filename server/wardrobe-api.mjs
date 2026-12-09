@@ -1717,7 +1717,7 @@ async function openAIMultiEditRequest({ key, baseUrl, model, prompt, images, siz
   form.set("model", (!model || model.includes("dall-e") || model.includes("mini")) ? "gpt-image-2" : model);
   for (const [index, image] of images.entries()) {
     const bytes = await sharp(image.data, { failOnError: false }).rotate()
-      .resize(1280, 1280, { fit: "inside", withoutEnlargement: true }).toColorspace("srgb").png().toBuffer();
+      .resize(1536, 1536, { fit: "inside", withoutEnlargement: true }).toColorspace("srgb").png().toBuffer();
     form.append("image[]", new Blob([bytes], { type: "image/png" }), `image-${index + 1}.png`);
   }
   form.set("prompt", prompt);
@@ -1728,40 +1728,44 @@ async function openAIMultiEditRequest({ key, baseUrl, model, prompt, images, siz
     method: "POST", headers: { Authorization: `Bearer ${checkApiKey(key, "OpenAI")}` }, body: form,
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw openAIError(response.status, result, `OpenAI image request failed (${response.status})`);
+  if (!response.ok) throw Object.assign(openAIError(response.status, result, `OpenAI image request failed (${response.status})`), { status: response.status });
   const encoded = result.data?.[0]?.b64_json;
   if (!encoded) throw new Error("OpenAI response did not contain image data");
   return Buffer.from(encoded, "base64");
 }
 
 // The written request for a picture of the character in given clothes, posed like a reference
-export function buildCharacterPrompt({ characterCount, productCount, productNotes = [], hasReference, notes, originalNotes, revision }) {
+// `keepReferenceOutfit`: the pieces of the reference outfit that no product replaces
+// stay (true), or she wears only the products (false). Without products she
+// always wears the reference outfit.
+export function buildCharacterPrompt({ characterCount, productCount, productNotes = [], hasReference, keepReferenceOutfit = true, notes, originalNotes, revision }) {
   const roles = [];
   let n = revision ? 1 : 0;
   if (revision) roles.push("Image 1: the previous result. Start from it and change only what the corrections ask; keep everything else exactly as it is.");
   const range = (count) => (count === 1 ? `Image ${n + 1}` : `Images ${n + 1}-${n + count}`);
-  roles.push(`${range(characterCount)}: the character, one woman. Keep her face, facial features, skin tone, body shape and proportions exactly, so she is clearly the same person.`);
+  roles.push(`${range(characterCount)}: identity references of the character, one woman. These photos define who she is: copy her face exactly — face shape, eyes and eye colour, eyebrows, nose, lips and smile, jawline, skin tone, freckles and moles — and her hair colour and hair length, her height, build and body proportions. Ignore any text, numbers, arrows, measurement lines, labels, frames or crops in these photos; they are not part of her. Ignore the clothes she wears in them.`);
   n += characterCount;
-  // With a reference photo, its outfit is the base: product photos replace only
-  // the matching pieces (shoes replace only the shoes), and without any product
-  // photos she wears the reference outfit as it is
+  const keep = hasReference && (keepReferenceOutfit || !productCount);
   if (productCount) {
-    roles.push(`${range(productCount)}: clothing products, one per photo. Reproduce each one exactly: colour, fabric and texture, print or pattern, cut, fit, length, neckline, sleeves, buttons, seams and every detail.${hasReference ? " Each product replaces only the matching piece of the reference outfit (a pair of shoes replaces only the shoes, a top only the top, and so on); every other piece stays exactly as in the reference." : " Dress her in these products and do not add or swap garments."}`);
-    // Which piece to take from each product photo, when the user said
+    roles.push(`${range(productCount)}: product photos of real clothing items, one per photo. Each is the exact item she must wear: copy it as it is, as if photographing the real product on her — the same colour shade, fabric and texture, print or pattern and its scale, cut and silhouette, length, neckline, collar, sleeves, buttons, zips, pockets, seams, hardware, logos and every detail. Do not redesign, simplify, recolour, shorten, lengthen or "improve" any product. Do not take the model, background or other items shown in a product photo.`);
     for (let i = 0; i < productCount; i++) {
-      if (productNotes[i]) roles.push(`From Image ${n + 1 + i} use only this piece (ignore anything else in that photo): ${productNotes[i]}`);
+      if (productNotes[i]) roles.push(`From Image ${n + 1 + i} take only this item (ignore everything else in that photo): ${productNotes[i]}`);
     }
     n += productCount;
   }
   if (hasReference) {
-    roles.push(`Image ${n + 1}: the reference. Take from it the camera angle, framing, pose and body position, the hairstyle, the setting and background, the lighting and the overall mood${productCount ? ", and every piece of the outfit (clothes, shoes, bag, accessories) that no product photo replaces" : ", and the whole outfit exactly as worn in it: every garment, the shoes, bag and accessories, with their colours, fabrics and details"}. Do not copy the reference person's face or body.`);
+    roles.push(`Image ${n + 1}: the reference photo. Take from it the camera angle, framing, pose and body position, the hairstyle (how the hair is arranged, not its colour), the setting and background, the lighting and the overall mood.${keep
+      ? productCount
+        ? " Also keep from it the pieces of the outfit that no product replaces; each product replaces only its matching piece (shoes only the shoes, a top only the top, a dress the top and bottom it covers, and so on)."
+        : " Also take the whole outfit exactly as worn in it: every garment, the shoes, bag and accessories, with their colours, fabrics and details."
+      : " Do not take any clothing, shoes, bag or accessories from it: she wears only the products."} Never copy the reference person's face, body or identity.`);
   }
-  const subject = productCount && hasReference ? "the reference outfit with the given products in place of the matching pieces"
-    : productCount ? "the products" : "the outfit from the reference photo";
   return [
-    revision ? "Edit the previous result into a corrected version of the same photorealistic fashion photo." : `Create one photorealistic fashion photo of the character wearing ${subject}.`,
+    revision ? "Edit the previous result into a corrected version of the same photorealistic fashion photo." : "Create one photorealistic fashion photo of the character.",
     ...roles,
-    hasReference ? "" : "Anything not given (other garments, shoes, accessories, background) stays simple and neutral.",
+    "Priorities, in this order: her identity exactly as in the identity references; each product exactly as in its photo; then the reference photo.",
+    `Do not add any item that is not ${keep ? "in the reference outfit or " : ""}in the product photos${notes || originalNotes ? " or asked for in the notes" : ""}: no extra jewellery, bags, hats, belts, scarves or layers.${hasReference && !keep ? " Where nothing is given (for example shoes), keep it simple and plain." : ""}`,
+    hasReference ? "" : "The background is simple and neutral.",
     "The result must look like a real photograph: natural skin, realistic fabric folds and fit on her body, correct hands, no text or watermarks.",
     revision && originalNotes ? `The user's original notes for this photo (still apply): ${originalNotes}` : "",
     notes ? `${revision ? "Corrections" : "Notes"} from the user (follow them closely${revision ? "; they take priority over the reference photo and the original notes" : ""}): ${notes}` : "",
@@ -3492,6 +3496,7 @@ Respond in strict JSON format:
             reference: valid(input.reference ? [input.reference] : []).slice(0, 1),
           };
           const productNotes = session ? (session.productNotes || {}) : Object.fromEntries(productList.filter((entry) => entry.note && inputs.products.includes(entry.name)).map((entry) => [entry.name, entry.note]));
+          const keepReferenceOutfit = session ? session.keepReferenceOutfit !== false : input.keepReferenceOutfit !== false;
           if (!inputs.character.length) return json(400, { error: "צריך לפחות תמונה אחת של הדמות." });
           if (!inputs.products.length && !inputs.reference.length) return json(400, { error: "צריך תמונה של בגד או תמונת רפרנס." });
           // A correction starts from the result it corrects (the latest one, or the one chosen)
@@ -3515,20 +3520,35 @@ Respond in strict JSON format:
             productCount: inputs.products.length,
             productNotes: inputs.products.map((name) => productNotes[name] || ""),
             hasReference: inputs.reference.length > 0,
+            keepReferenceOutfit,
             notes,
             originalNotes: session?.notes || "",
             revision: Boolean(previous),
           });
-          const bytes = await openAIMultiEditRequest({ key, baseUrl: apiBaseUrl(), model: setting("OPENAI_IMAGE_MODEL", "gpt-image-2"), prompt, images, size, quality });
+          // The newest model for precise edits first; if this account cannot use it
+          // (or it does not take these settings), the usual image model
+          const models = [...new Set([setting("OPENAI_STUDIO_MODEL", "gpt-image-2.6-sunburst"), setting("OPENAI_IMAGE_MODEL", "gpt-image-2")])];
+          let bytes;
+          let usedModel;
+          for (const [index, model] of models.entries()) {
+            try {
+              bytes = await openAIMultiEditRequest({ key, baseUrl: apiBaseUrl(), model, prompt, images, size, quality });
+              usedModel = model;
+              break;
+            } catch (error) {
+              const last = index === models.length - 1;
+              if (last || ![400, 403, 404].includes(error.status)) throw error;
+            }
+          }
           await recordSpend(previous ? "תיקון לוק לדמות" : "לוק לדמות", estimateImageUsd({ quality, size }) + IMAGE_INPUT_USD * (images.length - 1), wId);
           const name = `${randomUUID()}.png`;
           await store.setBytes(studioKey(name), bytes);
-          const result = { id: randomUUID(), image: name, size, quality, note: notes, createdAt: new Date().toISOString() };
+          const result = { id: randomUUID(), image: name, size, quality, model: usedModel, note: notes, createdAt: new Date().toISOString() };
           if (session) {
             session.results = [result, ...session.results].slice(0, 30);
             session.updatedAt = result.createdAt;
           } else {
-            session = { id: randomUUID(), inputs, productNotes, notes, results: [result], createdAt: result.createdAt, updatedAt: result.createdAt };
+            session = { id: randomUUID(), inputs, productNotes, keepReferenceOutfit, notes, results: [result], createdAt: result.createdAt, updatedAt: result.createdAt };
           }
           await saveSessions([session, ...sessions.filter((entry) => entry.id !== session.id)]);
           return json(200, view(session));

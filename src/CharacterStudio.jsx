@@ -23,6 +23,8 @@ export function CharacterStudio({ wardrobeId }) {
   const [uploading, setUploading] = useState(0);
   const [notes, setNotes] = useState("");
   const [quality, setQuality] = useState("medium");
+  // With products and a reference: keep the rest of the reference outfit, or only the products
+  const [keepRest, setKeepRest] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [sessions, setSessions] = useState([]);
@@ -88,6 +90,7 @@ export function CharacterStudio({ wardrobeId }) {
           reference: photos.reference[0]?.name || null,
           notes,
           quality,
+          keepReferenceOutfit: keepRest,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -193,9 +196,21 @@ export function CharacterStudio({ wardrobeId }) {
       </div>
 
       <div className="studio-form">
-        {picker("character", "הדמות", "תמונות ברורות של הפנים והגוף. כמה זוויות עוזרות לשמור על הדמיון.")}
+        {picker("character", "הדמות", "תמונה ראשונה: הפנים מקרוב, ברורות ומוארות. אחריה תמונות גוף. כיתובים, חיצים ומסגרות בתמונות לא ייכנסו לתוצאה.")}
         {picker("products", "בגדים להחלפה", "תמונה לכל מוצר, רצוי על רקע נקי. כל מוצר מחליף רק את הפריט המקביל בתמונת הרפרנס, למשל נעליים מחליפות רק את הנעליים. בלי מוצרים, הדמות תלבש את הלוק מתמונת הרפרנס.")}
         {picker("reference", "תמונת רפרנס", "הזווית, הפוזה, השיער, האווירה והלוק שאת רוצה.")}
+
+        {photos.products.length > 0 && photos.reference.length > 0 && (
+          <div className="studio-quality">
+            <span>שאר הבגדים מתמונת הרפרנס</span>
+            <div className="styling-choice__options" role="radiogroup" aria-label="שאר הבגדים מתמונת הרפרנס">
+              {[[true, "להשאיר"], [false, "רק מה שהעליתי"]].map(([value, label]) => (
+                <button key={label} type="button" role="radio" aria-checked={keepRest === value} className={keepRest === value ? "is-on" : ""} onClick={() => setKeepRest(value)} disabled={busy}>{label}</button>
+              ))}
+            </div>
+            <small className="studio-quality__hint">{keepRest ? "כל בגד שהעלית מחליף רק את הפריט המקביל ברפרנס, והשאר נשאר כמו ברפרנס." : "מהרפרנס נלקחים רק הזווית, הפוזה, השיער והאווירה. הדמות לובשת רק את מה שהעלית."}</small>
+          </div>
+        )}
 
         <label className="studio-notes">
           <span>הערות <small>אופציונלי</small></span>
@@ -223,7 +238,7 @@ export function CharacterStudio({ wardrobeId }) {
           <p className="studio-missing">
             {!photos.reference.length ? "בלי תמונת רפרנס: הדמות בבגדים שהעלית, ברקע פשוט"
               : !photos.products.length ? "הדמות תלבש את הלוק מתמונת הרפרנס. שינויים אפשר לכתוב בהערות"
-              : "הלוק מתמונת הרפרנס, עם הבגדים שהעלית במקום הפריטים המקבילים"}
+              : keepRest ? "הלוק מתמונת הרפרנס, עם הבגדים שהעלית במקום הפריטים המקבילים" : "רק הבגדים שהעלית, בפוזה ובאווירה של תמונת הרפרנס"}
           </p>
         )}
       </div>
