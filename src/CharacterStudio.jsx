@@ -138,7 +138,8 @@ export function CharacterStudio({ wardrobeId }) {
   };
 
   const imageCount = photos.character.length + photos.products.length + photos.reference.length;
-  const ready = photos.character.length > 0 && photos.products.length > 0 && !uploading;
+  // Clothes come from the product photos, the reference photo, or both
+  const ready = photos.character.length > 0 && (photos.products.length > 0 || photos.reference.length > 0) && !uploading;
 
   const picker = (role, title, hint) => (
     <section className="studio-section" aria-label={title}>
@@ -176,12 +177,12 @@ export function CharacterStudio({ wardrobeId }) {
 
       <div className="studio-form">
         {picker("character", "הדמות", "תמונות ברורות של הפנים והגוף. כמה זוויות עוזרות לשמור על הדמיון.")}
-        {picker("products", "הבגדים", "תמונה לכל מוצר, רצוי על רקע נקי.")}
-        {picker("reference", "תמונת רפרנס", "הזווית, הפוזה, השיער והאווירה שאת רוצה. אופציונלי.")}
+        {picker("products", "בגדים להחלפה", "תמונה לכל מוצר, רצוי על רקע נקי. כל מוצר מחליף רק את הפריט המקביל בתמונת הרפרנס, למשל נעליים מחליפות רק את הנעליים. בלי מוצרים, הדמות תלבש את הלוק מתמונת הרפרנס.")}
+        {picker("reference", "תמונת רפרנס", "הזווית, הפוזה, השיער, האווירה והלוק שאת רוצה.")}
 
         <label className="studio-notes">
           <span>הערות <small>אופציונלי</small></span>
-          <textarea className="lb-input" rows={3} value={notes} disabled={busy} onChange={(event) => setNotes(event.target.value)} placeholder="למשל: החולצה בתוך המכנסיים, שרוולים מקופלים, שיער אסוף, תאורת יום" />
+          <textarea className="lb-input" rows={3} value={notes} disabled={busy} onChange={(event) => setNotes(event.target.value)} placeholder="למשל: החצאית באורך מידי, החולצה בתוך המכנסיים, שיער אסוף" />
         </label>
 
         <div className="studio-quality">
@@ -200,7 +201,14 @@ export function CharacterStudio({ wardrobeId }) {
           {busy && !open ? <ArrowClockwise size={16} className="spin" aria-hidden="true" /> : <MagicWand size={16} aria-hidden="true" />}
           {uploading ? "מעלה תמונות..." : busy && !open ? "יוצר תמונה, זה לוקח כדקה-שתיים..." : "יצירת התמונה"}
         </button>
-        {!ready && !uploading && <p className="studio-missing">{!photos.character.length ? "חסרה תמונה של הדמות" : "חסרה תמונה של בגד"}</p>}
+        {!ready && !uploading && <p className="studio-missing">{!photos.character.length ? "חסרה תמונה של הדמות" : "חסרה תמונת רפרנס או תמונה של בגד"}</p>}
+        {ready && !busy && (
+          <p className="studio-missing">
+            {!photos.reference.length ? "בלי תמונת רפרנס: הדמות בבגדים שהעלית, ברקע פשוט"
+              : !photos.products.length ? "הדמות תלבש את הלוק מתמונת הרפרנס. שינויים אפשר לכתוב בהערות"
+              : "הלוק מתמונת הרפרנס, עם הבגדים שהעלית במקום הפריטים המקבילים"}
+          </p>
+        )}
       </div>
 
       {open && result && (

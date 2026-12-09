@@ -1742,17 +1742,22 @@ export function buildCharacterPrompt({ characterCount, productCount, hasReferenc
   const range = (count) => (count === 1 ? `Image ${n + 1}` : `Images ${n + 1}-${n + count}`);
   roles.push(`${range(characterCount)}: the character, one woman. Keep her face, facial features, skin tone, body shape and proportions exactly, so she is clearly the same person.`);
   n += characterCount;
+  // With a reference photo, its outfit is the base: product photos replace only
+  // the matching pieces (shoes replace only the shoes), and without any product
+  // photos she wears the reference outfit as it is
   if (productCount) {
-    roles.push(`${range(productCount)}: the clothing products to dress her in, one product per photo. Reproduce each one exactly: colour, fabric and texture, print or pattern, cut, fit, length, neckline, sleeves, buttons, seams and every detail. Do not add or swap garments.`);
+    roles.push(`${range(productCount)}: clothing products, one per photo. Reproduce each one exactly: colour, fabric and texture, print or pattern, cut, fit, length, neckline, sleeves, buttons, seams and every detail.${hasReference ? " Each product replaces only the matching piece of the reference outfit (a pair of shoes replaces only the shoes, a top only the top, and so on); every other piece stays exactly as in the reference." : " Dress her in these products and do not add or swap garments."}`);
     n += productCount;
   }
   if (hasReference) {
-    roles.push(`Image ${n + 1}: the reference. Take from it only the camera angle, framing, pose and body position, the hairstyle, the setting and background, the lighting and the overall mood of the photo. Do not copy the reference person's face, body or clothes.`);
+    roles.push(`Image ${n + 1}: the reference. Take from it the camera angle, framing, pose and body position, the hairstyle, the setting and background, the lighting and the overall mood${productCount ? ", and every piece of the outfit (clothes, shoes, bag, accessories) that no product photo replaces" : ", and the whole outfit exactly as worn in it: every garment, the shoes, bag and accessories, with their colours, fabrics and details"}. Do not copy the reference person's face or body.`);
   }
+  const subject = productCount && hasReference ? "the reference outfit with the given products in place of the matching pieces"
+    : productCount ? "the products" : "the outfit from the reference photo";
   return [
-    revision ? "Edit the previous result into a corrected version of the same photorealistic fashion photo." : "Create one photorealistic fashion photo of the character wearing the products.",
+    revision ? "Edit the previous result into a corrected version of the same photorealistic fashion photo." : `Create one photorealistic fashion photo of the character wearing ${subject}.`,
     ...roles,
-    "Anything not given (other garments, shoes, accessories, background) follows the reference photo when there is one, and otherwise stays simple and neutral.",
+    hasReference ? "" : "Anything not given (other garments, shoes, accessories, background) stays simple and neutral.",
     "The result must look like a real photograph: natural skin, realistic fabric folds and fit on her body, correct hands, no text or watermarks.",
     revision && originalNotes ? `The user's original notes for this photo (still apply): ${originalNotes}` : "",
     notes ? `${revision ? "Corrections" : "Notes"} from the user (follow them closely${revision ? "; they take priority over the reference photo and the original notes" : ""}): ${notes}` : "",
@@ -3481,7 +3486,7 @@ Respond in strict JSON format:
             reference: valid(input.reference ? [input.reference] : []).slice(0, 1),
           };
           if (!inputs.character.length) return json(400, { error: "צריך לפחות תמונה אחת של הדמות." });
-          if (!inputs.products.length) return json(400, { error: "צריך לפחות תמונה אחת של מוצר." });
+          if (!inputs.products.length && !inputs.reference.length) return json(400, { error: "צריך תמונה של בגד או תמונת רפרנס." });
           // A correction starts from the result it corrects (the latest one, or the one chosen)
           const previous = session ? (session.results.find((entry) => entry.id === input.fromResultId) || session.results[0]) : null;
           const read = async (name) => ({ data: await requireBytes(studioKey(name), "תמונה חסרה") });
