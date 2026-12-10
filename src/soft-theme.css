@@ -1351,3 +1351,10 @@ button.combo__swatches { width: 100%; padding: 0; border: 0; background: none; c
 .studio-photos.is-rows .studio-photo--add { width: 72px; height: 88px; }
 .studio-quality__hint { font-weight: 400; font-size: 12px; color: var(--muted); line-height: 1.5; }
 .studio-save { justify-self: center; }
+/* Sending a character look to ChatGPT */
+.studio-handoff { display: grid; gap: 10px; }
+.studio-handoff .studio-missing { margin: 0; }
+.studio-handoff__done { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 9px 12px; border-radius: 12px; background: #edf3ea; color: #3d5a3a; font-size: 12.5px; line-height: 1.5; }
+.studio-handoff__done.is-warn { background: #f6ece2; color: #7a5a3c; }
+.studio-handoff__done svg { flex: none; margin-top: 3px; }
+.studio-handoff__more { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }

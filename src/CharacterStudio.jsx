@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowClockwise, DownloadSimple, ImageSquare, MagicWand, Plus, Trash, X } from "@phosphor-icons/react";
+import { ArrowClockwise, Check, Copy, DownloadSimple, ImageSquare, MagicWand, PaperPlaneTilt, Plus, SquaresFour, Trash, X } from "@phosphor-icons/react";
 import { ImageLightbox } from "./ImageLightbox.jsx";
 import { fileToUploadDataUrl, isImageFile } from "./image-files.js";
 import { characterLookPrice } from "./prices.js";
+import { boardFile, chatGPTPrompt, photoFiles, shareOrDownload } from "./chatgpt-handoff.js";
 
 const LIMITS = { character: 4, products: 8, reference: 1 };
 const CHARACTER_KEY = "studio-character";
@@ -23,6 +24,13 @@ export function CharacterStudio({ wardrobeId }) {
   const [uploading, setUploading] = useState(0);
   const [notes, setNotes] = useState("");
   const [quality, setQuality] = useState("medium");
+  // Where the picture is made: in ChatGPT (included in her subscription) or here (paid per picture)
+  const [where, setWhere] = useState(() => { try { return localStorage.getItem("studio-where") === "site" ? "site" : "chatgpt"; } catch { return "chatgpt"; } });
+  const chooseWhere = (value) => { setWhere(value); try { localStorage.setItem("studio-where", value); } catch { /* not kept */ } };
+  // The photos as files, prepared ahead so sharing starts right on the tap (phones
+  // allow the share sheet only straight after a tap)
+  const [files, setFiles] = useState(null);
+  const [handoff, setHandoff] = useState(""); // what was just done, shown to her
   // With products and a reference: keep the rest of the reference outfit, or only the products
   const [keepRest, setKeepRest] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -166,6 +174,39 @@ export function CharacterStudio({ wardrobeId }) {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  const photoKey = [...photos.character, ...photos.products, ...photos.reference].map((photo) => photo.name).join(",");
+  useEffect(() => {
+    setFiles(null);
+    setHandoff("");
+    if (where !== "chatgpt" || !photoKey) return undefined;
+    let alive = true;
+    photoFiles(photos).then((list) => alive && setFiles(list)).catch(() => {});
+    return () => { alive = false; };
+  }, [photoKey, where]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const promptText = () => chatGPTPrompt(photos, { notes, keepRest });
+  const copyText = async () => {
+    try { await navigator.clipboard.writeText(promptText()); return true; } catch { return false; }
+  };
+  // One tap: the text goes to the clipboard and the photos to the share sheet
+  const sendToChatGPT = async () => {
+    setError("");
+    const copied = copyText();
+    const outcome = await shareOrDownload(files);
+    setHandoff((await copied) ? (outcome === "shared" ? "sent" : outcome === "cancelled" ? "copied" : "downloaded") : "nocopy");
+  };
+  const sendBoard = async () => {
+    setError("");
+    try {
+      const board = await boardFile(photos);
+      const copied = await copyText();
+      const outcome = await shareOrDownload([board]);
+      setHandoff(copied ? (outcome === "shared" ? "sent" : "downloaded") : "nocopy");
+    } catch {
+      setError("לא ניתן להכין את התמונה כרגע");
+    }
+  };
+
   const imageCount = photos.character.length + photos.products.length + photos.reference.length;
   // Clothes come from the product photos, the reference photo, or both
   const ready = photos.character.length > 0 && (photos.products.length > 0 || photos.reference.length > 0) && !uploading;
@@ -244,21 +285,61 @@ export function CharacterStudio({ wardrobeId }) {
         </label>
 
         <div className="studio-quality">
-          <span>איכות</span>
-          <div className="styling-choice__options" role="radiogroup" aria-label="איכות התמונה">
-            {[["medium", "בינונית"], ["high", "גבוהה"]].map(([value, label]) => (
-              <button key={value} type="button" role="radio" aria-checked={quality === value} className={quality === value ? "is-on" : ""} onClick={() => setQuality(value)} disabled={busy}>
-                {label} <small>{characterLookPrice(value, imageCount || 3)}</small>
+          <span>איפה ליצור</span>
+          <div className="styling-choice__options" role="radiogroup" aria-label="איפה ליצור את התמונה">
+            {[["chatgpt", "ב-ChatGPT", "כלול במנוי"], ["site", "כאן באתר", "בתשלום"]].map(([value, label, sub]) => (
+              <button key={value} type="button" role="radio" aria-checked={where === value} className={where === value ? "is-on" : ""} onClick={() => chooseWhere(value)} disabled={busy}>
+                {label} <small>{sub}</small>
               </button>
             ))}
           </div>
         </div>
 
+        {where === "site" && (
+          <div className="studio-quality">
+            <span>איכות</span>
+            <div className="styling-choice__options" role="radiogroup" aria-label="איכות התמונה">
+              {[["medium", "בינונית"], ["high", "גבוהה"]].map(([value, label]) => (
+                <button key={value} type="button" role="radio" aria-checked={quality === value} className={quality === value ? "is-on" : ""} onClick={() => setQuality(value)} disabled={busy}>
+                  {label} <small>{characterLookPrice(value, imageCount || 3)}</small>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {error && <p className="lb-error" role="alert">{error}</p>}
-        <button type="button" className="studio-go" disabled={!ready || busy} onClick={generate}>
-          {busy && !open ? <ArrowClockwise size={16} className="spin" aria-hidden="true" /> : <MagicWand size={16} aria-hidden="true" />}
-          {uploading ? "מעלה תמונות..." : busy && !open ? "יוצר תמונה, זה לוקח כדקה-שתיים..." : "יצירת התמונה"}
-        </button>
+        {where === "site" ? (
+          <button type="button" className="studio-go" disabled={!ready || busy} onClick={generate}>
+            {busy && !open ? <ArrowClockwise size={16} className="spin" aria-hidden="true" /> : <MagicWand size={16} aria-hidden="true" />}
+            {uploading ? "מעלה תמונות..." : busy && !open ? "יוצר תמונה, זה לוקח כדקה-שתיים..." : "יצירת התמונה"}
+          </button>
+        ) : (
+          <div className="studio-handoff">
+            <button type="button" className="studio-go" disabled={!ready || !files} onClick={sendToChatGPT}>
+              <PaperPlaneTilt size={16} aria-hidden="true" />
+              {uploading ? "מעלה תמונות..." : ready && !files ? "מכין את התמונות..." : "שליחה ל-ChatGPT"}
+            </button>
+            {handoff ? (
+              <p className={`studio-handoff__done${handoff === "nocopy" ? " is-warn" : ""}`} role="status">
+                {handoff === "sent" && <><Check size={14} aria-hidden="true" /> התמונות נשלחו והטקסט הועתק. ב-ChatGPT הדביקי את הטקסט בהודעה ושלחי.</>}
+                {handoff === "copied" && <><Check size={14} aria-hidden="true" /> הטקסט הועתק. אפשר לשלוח את התמונות שוב כשתרצי.</>}
+                {handoff === "downloaded" && <><Check size={14} aria-hidden="true" /> התמונות ירדו למכשיר והטקסט הועתק. צרפי אותן ב-ChatGPT לפי המספרים והדביקי את הטקסט.</>}
+                {handoff === "nocopy" && <>לא הצלחתי להעתיק את הטקסט. לחצי "העתקת הטקסט".</>}
+              </p>
+            ) : (
+              <p className="studio-missing">בוחרים ChatGPT בחלון השיתוף, ואז מדביקים את הטקסט שהועתק בהודעה. התמונות ממוספרות לפי הסדר.</p>
+            )}
+            <div className="studio-handoff__more">
+              <button type="button" className="wardrobe-filters__toggle" disabled={!ready} onClick={async () => setHandoff((await copyText()) ? "copied" : "nocopy")}>
+                <Copy size={14} aria-hidden="true" /> העתקת הטקסט
+              </button>
+              <button type="button" className="wardrobe-filters__toggle" disabled={!ready} onClick={sendBoard}>
+                <SquaresFour size={14} aria-hidden="true" /> תמונה אחת עם הכל
+              </button>
+            </div>
+          </div>
+        )}
         {!ready && !uploading && <p className="studio-missing">{!photos.character.length ? "חסרה תמונה של הדמות" : "חסרה תמונת רפרנס או תמונה של בגד"}</p>}
         {ready && !busy && (
           <p className="studio-missing">
