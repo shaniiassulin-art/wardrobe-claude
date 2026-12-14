@@ -188,8 +188,8 @@ button { font: inherit; }
   content: none;
 }
 
-.category-nav button:hover,
 .category-nav button:focus-visible { color: var(--ink); background: rgba(25, 25, 25, .07); }
+@media (hover: hover) { .category-nav button:hover { color: var(--ink); background: rgba(25, 25, 25, .07); } }
 
 .category-nav button.active {
   background: var(--ink);

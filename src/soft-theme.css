@@ -49,8 +49,8 @@
   text-transform: none;
   transition: background 180ms ease, color 180ms ease;
 }
-.category-nav button:hover,
 .category-nav button:focus-visible { background: rgba(94, 72, 52, .07); }
+@media (hover: hover) { .category-nav button:hover { background: rgba(94, 72, 52, .07); } }
 .category-nav button.active {
   background: var(--ink);
   color: var(--paper);

@@ -16,13 +16,14 @@ import { ChatGptHelper } from "./ChatGptHelper.jsx";
 import { InspirationModal } from "./InspirationModal.jsx";
 import { WishlistView } from "./WishlistView.jsx";
 // Loaded only when the page is opened (it carries the book's palettes)
-const CharacterStudio = lazy(() => import("./CharacterStudio.jsx").then((module) => ({ default: module.CharacterStudio })));
+const loadCharacterStudio = () => import("./CharacterStudio.jsx");
+const CharacterStudio = lazy(() => loadCharacterStudio().then((module) => ({ default: module.CharacterStudio })));
 const loadColorCombos = () => import("./ColorCombos.jsx");
 const ColorCombos = lazy(() => loadColorCombos().then((module) => ({ default: module.ColorCombos })));
 // Fetched in the background once the site has loaded, so the tab opens at once
 if (typeof window !== "undefined") {
   const later = window.requestIdleCallback || ((fn) => setTimeout(fn, 2500));
-  window.addEventListener("load", () => later(() => { loadColorCombos().catch(() => {}); }), { once: true });
+  window.addEventListener("load", () => later(() => { loadColorCombos().catch(() => {}); loadCharacterStudio().catch(() => {}); }), { once: true });
 }
 import { EMPTY_LOOK_FILTERS, LookFilters, eventLabel, lookEvents, matchesLookFilters } from "./LookFilters.jsx";
 import { fitForPart, lengthOptions } from "./fit-options.js";
@@ -2830,6 +2831,8 @@ export function App() {
   // Not when the swipe starts on something that scrolls sideways itself, or in a window.
   const shownTypes = TYPES.filter((type) => type.id !== "archive" || archived.length > 0 || activeType === "archive");
   const swipeRef = useRef(null);
+  const tabTouchRef = useRef(null);
+  const tabTappedRef = useRef(0);
   useEffect(() => {
     const pane = paneRef.current;
     if (!pane) return undefined;
@@ -3181,7 +3184,19 @@ export function App() {
                 data-type={type.id}
                 type="button"
                 className={activeType === type.id ? "active" : ""}
-                onClick={() => chooseType(type.id)}
+                // On a phone the tab changes as the finger lifts: Safari sometimes
+                // holds back the click while the page is still loading pictures,
+                // which made a tab need a second tap
+                onPointerDown={(event) => { tabTouchRef.current = event.pointerType === "touch" ? { x: event.clientX, y: event.clientY, id: type.id } : null; }}
+                onPointerUp={(event) => {
+                  const start = tabTouchRef.current;
+                  tabTouchRef.current = null;
+                  if (!start || start.id !== type.id || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) return;
+                  tabTappedRef.current = Date.now();
+                  chooseType(type.id);
+                }}
+                onPointerCancel={() => { tabTouchRef.current = null; }}
+                onClick={() => { if (Date.now() - tabTappedRef.current > 700) chooseType(type.id); }}
                 aria-pressed={activeType === type.id}
               >
                 {type.label}
