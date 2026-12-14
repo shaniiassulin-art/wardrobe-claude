@@ -23,6 +23,7 @@ export function CharacterStudio({ wardrobeId }) {
   const [photos, setPhotos] = useState(() => ({ character: readCharacter(), products: [], reference: [] }));
   const [uploading, setUploading] = useState(0);
   const [notes, setNotes] = useState("");
+  const [extras, setExtras] = useState("");
   const [quality, setQuality] = useState("medium");
   // Where the picture is made: in ChatGPT (included in her subscription) or here (paid per picture)
   const [where, setWhere] = useState(() => { try { return localStorage.getItem("studio-where") === "site" ? "site" : "chatgpt"; } catch { return "chatgpt"; } });
@@ -97,6 +98,7 @@ export function CharacterStudio({ wardrobeId }) {
           products: photos.products.map((photo) => ({ name: photo.name, note: photo.note || "" })),
           reference: photos.reference[0]?.name || null,
           notes,
+          extras,
           quality,
           keepReferenceOutfit: keepRest,
         }),
@@ -170,6 +172,7 @@ export function CharacterStudio({ wardrobeId }) {
     setOpenId(null);
     setPhotos((current) => ({ ...current, products: [], reference: [] }));
     setNotes("");
+    setExtras("");
     setFix("");
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -184,7 +187,7 @@ export function CharacterStudio({ wardrobeId }) {
     return () => { alive = false; };
   }, [photoKey, where]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const promptText = () => chatGPTPrompt(photos, { notes, keepRest });
+  const promptText = () => chatGPTPrompt(photos, { notes, extras, keepRest });
   const copyText = async () => {
     try { await navigator.clipboard.writeText(promptText()); return true; } catch { return false; }
   };
@@ -280,8 +283,14 @@ export function CharacterStudio({ wardrobeId }) {
         )}
 
         <label className="studio-notes">
+          <span>תוספות <small>אופציונלי</small></span>
+          <textarea className="lb-input" rows={2} value={extras} disabled={busy} onChange={(event) => setExtras(event.target.value)} placeholder="למשל: שיער אסוף, תיק חום, עגילי זהב" />
+          <small className="studio-quality__hint">מה שכתוב כאן גובר על תמונת הרפרנס. אם כתבת תיק או שיער, הם לא יילקחו מהרפרנס.</small>
+        </label>
+
+        <label className="studio-notes">
           <span>הערות <small>אופציונלי</small></span>
-          <textarea className="lb-input" rows={3} value={notes} disabled={busy} onChange={(event) => setNotes(event.target.value)} placeholder="למשל: החצאית באורך מידי, החולצה בתוך המכנסיים, שיער אסוף" />
+          <textarea className="lb-input" rows={3} value={notes} disabled={busy} onChange={(event) => setNotes(event.target.value)} placeholder="למשל: החצאית באורך מידי, החולצה בתוך המכנסיים" />
         </label>
 
         <div className="studio-quality">

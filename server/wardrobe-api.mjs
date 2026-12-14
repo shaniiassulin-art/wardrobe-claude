@@ -1746,7 +1746,7 @@ async function cropTo4x5(bytes) {
 // `keepReferenceOutfit`: the pieces of the reference outfit that no product replaces
 // stay (true), or she wears only the products (false). Without products she
 // always wears the reference outfit.
-export function buildCharacterPrompt({ characterCount, productCount, productNotes = [], hasReference, keepReferenceOutfit = true, notes, originalNotes, revision }) {
+export function buildCharacterPrompt({ characterCount, productCount, productNotes = [], hasReference, keepReferenceOutfit = true, extras = "", notes, originalNotes, revision }) {
   const roles = [];
   let n = revision ? 1 : 0;
   if (revision) roles.push("Image 1: the previous result. Start from it and change only what the corrections ask; keep everything else exactly as it is.");
@@ -1768,11 +1768,17 @@ export function buildCharacterPrompt({ characterCount, productCount, productNote
         : " Also take the whole outfit exactly as worn in it: every garment, the shoes, bag and accessories, with their colours, fabrics and details."
       : " Do not take any clothing, shoes, bag or accessories from it: she wears only the products."} Never copy the reference person's face, body or identity.`);
   }
+  if (productCount) {
+    roles.push(`THE PRODUCTS MUST BE COPIED EXACTLY, like an online-shop photo of the real item. Study each product photo before drawing and keep every detail: the exact colour and shade; the fabric and its texture (knit, ribbing, denim wash, sheen, sheerness); the exact cut, fit and length (where it ends on her body), sleeve length and shape, neckline, collar, waistband, slits and hem; every print, pattern, stripe and check at the same scale, spacing and direction; every button, zip, pocket, seam, pleat, ruffle, lace, embroidery, logo, buckle, strap and hardware, in the same number and place. Do not add, remove, move or change any detail, and do not merge two products into one.`);
+  }
+  if (extras) {
+    roles.push(`Additions from the user (they replace whatever the reference shows for the same thing; for example, a named hairstyle or bag replaces the reference's hairstyle or bag): ${extras}`);
+  }
   return [
     revision ? "Edit the previous result into a corrected version of the same photorealistic fashion photo." : "Create one photorealistic fashion photo of the character.",
     ...roles,
-    "Priorities, in this order: her identity exactly as in the identity references; each product exactly as in its photo; then the reference photo.",
-    `Do not add any item that is not ${keep ? "in the reference outfit or " : ""}in the product photos${notes || originalNotes ? " or asked for in the notes" : ""}: no extra jewellery, bags, hats, belts, scarves or layers.${hasReference && !keep ? " Where nothing is given (for example shoes), keep it simple and plain." : ""}`,
+    `Priorities, in this order: her identity exactly as in the identity references; each product exactly as in its photo; ${extras ? "the additions; " : ""}then the reference photo.`,
+    `Do not add any item that is not ${keep ? "in the reference outfit or " : ""}in the product photos${extras ? " or the additions" : ""}${notes || originalNotes ? " or asked for in the notes" : ""}: no extra jewellery, bags, hats, belts, scarves or layers.${hasReference && !keep ? " Where nothing is given (for example shoes), keep it simple and plain." : ""}`,
     hasReference ? "" : "The background is simple and neutral.",
     "The result must look like a real photograph: natural skin, realistic fabric folds and fit on her body, correct hands, no text or watermarks.",
     "Framing: the photo will be cropped to a 4:5 portrait from its middle, removing about 8% at the top and 8% at the bottom. Keep her and everything important (head, hair, and the feet when the reference shows the full body) inside that middle area; put only background in the top and bottom strips.",
@@ -3506,6 +3512,7 @@ Respond in strict JSON format:
           };
           const productNotes = session ? (session.productNotes || {}) : Object.fromEntries(productList.filter((entry) => entry.note && inputs.products.includes(entry.name)).map((entry) => [entry.name, entry.note]));
           const keepReferenceOutfit = session ? session.keepReferenceOutfit !== false : input.keepReferenceOutfit !== false;
+          const extras = session ? (session.extras || "") : String(input.extras || "").trim().slice(0, 500);
           if (!inputs.character.length) return json(400, { error: "צריך לפחות תמונה אחת של הדמות." });
           if (!inputs.products.length && !inputs.reference.length) return json(400, { error: "צריך תמונה של בגד או תמונת רפרנס." });
           // A correction starts from the result it corrects (the latest one, or the one chosen)
@@ -3526,6 +3533,7 @@ Respond in strict JSON format:
             productNotes: inputs.products.map((name) => productNotes[name] || ""),
             hasReference: inputs.reference.length > 0,
             keepReferenceOutfit,
+            extras,
             notes,
             originalNotes: session?.notes || "",
             revision: Boolean(previous),
@@ -3553,7 +3561,7 @@ Respond in strict JSON format:
             session.results = [result, ...session.results].slice(0, 30);
             session.updatedAt = result.createdAt;
           } else {
-            session = { id: randomUUID(), inputs, productNotes, keepReferenceOutfit, notes, results: [result], createdAt: result.createdAt, updatedAt: result.createdAt };
+            session = { id: randomUUID(), inputs, productNotes, keepReferenceOutfit, extras, notes, results: [result], createdAt: result.createdAt, updatedAt: result.createdAt };
           }
           await saveSessions([session, ...sessions.filter((entry) => entry.id !== session.id)]);
           return json(200, view(session));

@@ -11,14 +11,16 @@ export function orderedPhotos(photos) {
   ];
 }
 
-export function chatGPTPrompt(photos, { notes = "", keepRest = true } = {}) {
+export function chatGPTPrompt(photos, { notes = "", extras = "", keepRest = true } = {}) {
   const list = orderedPhotos(photos);
   const numbers = (role) => list.map((photo, index) => (photo.role === role ? index + 1 : null)).filter(Boolean);
   const label = (nums) => (nums.length === 1 ? `Image ${nums[0]}` : `Images ${nums[0]}-${nums[nums.length - 1]}`);
   const character = numbers("character");
   const reference = numbers("reference");
-  const hasProducts = photos.products.length > 0;
+  const products = numbers("product");
+  const hasProducts = products.length > 0;
   const keep = reference.length > 0 && (keepRest || !hasProducts);
+  const added = extras.trim();
   const lines = [
     "Create one photorealistic fashion photo of my character, 4:5 portrait.",
     "",
@@ -26,19 +28,34 @@ export function chatGPTPrompt(photos, { notes = "", keepRest = true } = {}) {
   ];
   list.forEach((photo, index) => {
     if (photo.role !== "product") return;
-    lines.push(`Image ${index + 1}: a real product she wears, exactly as it is (same colour, fabric, print, cut, length and every detail; no redesign). ${photo.note ? `Take only: ${photo.note}.` : "Take only the clothing item, not the model or background."}`);
+    lines.push(`Image ${index + 1}: a real product she wears. ${photo.note ? `Take only: ${photo.note}.` : "Take only the clothing item, not the model or background."}`);
   });
+  if (hasProducts) {
+    lines.push(
+      "",
+      `THE PRODUCTS MUST BE COPIED EXACTLY, like a product photo for an online shop (${label(products)}). They are real items that exist; do not redesign, simplify or "improve" them. Before drawing, study each product and keep every detail:`,
+      "- exact colour and shade, and the fabric and its texture (knit, ribbing, denim wash, sheen, sheerness)",
+      "- the exact cut and fit, the length (where it ends on the body), sleeve length and shape, neckline, collar, waistband, slits and hem",
+      "- every print, pattern, stripe and check, at the same scale, spacing and direction",
+      "- every button, zip, pocket, seam, pleat, ruffle, lace, embroidery, logo, buckle, strap and hardware, in the same number and the same place",
+      "Do not add, remove, move or change any detail, and do not merge two products into one.",
+    );
+  }
   if (reference.length) {
-    lines.push(`Image ${reference[0]}: the reference. Take the camera angle, pose, hairstyle (not hair colour), background, lighting and mood. ${keep
+    lines.push("", `Image ${reference[0]}: the reference. Take the camera angle, pose, hairstyle (not hair colour), background, lighting and mood. ${keep
       ? hasProducts ? "Keep the rest of its outfit; each product replaces only its matching piece." : "She wears its whole outfit exactly as shown."
       : "Do not take any clothes, shoes, bag or accessories from it."} Never copy that person's face or body.`);
   }
+  if (added) {
+    lines.push("", `Add these (they replace whatever the reference shows for the same thing; for example, if I name a hairstyle or a bag, do not use the reference's hairstyle or bag): ${added}`);
+  }
   lines.push(
     "",
-    "Do not add anything that is not in the photos or my notes (no extra jewellery, bags, hats, belts or layers).",
-    "Priorities: her identity first, then the products exactly, then the reference.",
+    `Do not add anything that is not in the photos${added ? ", the additions" : ""} or my notes (no extra jewellery, bags, hats, belts or layers).`,
+    "Priorities: her identity first, then the products exactly, then the additions and notes, then the reference.",
   );
   if (notes.trim()) lines.push("", `My notes: ${notes.trim()}`);
+  if (hasProducts) lines.push("", "Before you finish, compare each product in your image with its photo, detail by detail, and fix anything that is different.");
   return lines.join("\n");
 }
 
