@@ -39,6 +39,7 @@ export function chatGPTPrompt(photos, { notes = "", extras = "", keepRest = true
       "- every print, pattern, stripe and check, at the same scale, spacing and direction",
       "- every button, zip, pocket, seam, pleat, ruffle, lace, embroidery, logo, buckle, strap and hardware, in the same number and the same place",
       "Do not add, remove, move or change any detail, and do not merge two products into one.",
+      "If my products include a jacket, blazer or coat but no top (shirt, T-shirt, top or dress), she wears that jacket fully closed (buttoned or zipped), with no top visible under it.",
     );
   }
   if (reference.length) {
